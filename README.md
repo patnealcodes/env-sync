@@ -58,6 +58,12 @@ JSON gives editors a known syntax and lets the CLI reject misspelled fields, uns
 - If two examples suggest the same destination, nothing is written. Edit or create the manifest to assign different targets or skip one source, then scan again.
 - Without a manifest, `env-sync` looks only in the working directory and does **not** create a manifest. An existing manifest is authoritative, including an empty one. Sync stops at the first target failure; earlier updates remain. `--scan --json` returns a single scan result and does not load CLI preferences from `.env`.
 
+## Check for unchanged sample values
+
+Run `env-sync --check-empty` to list keys whose local value still matches the example. For a specific pair, use `env-sync --check-empty .env.sample .env`. With no paths, the check uses the same manifest or current-directory discovery as sync.
+
+Both blank values and matching nonempty defaults count. Wrapping quotes, assignment spacing and trailing comments do not affect the comparison. Keys present in only one file are skipped. The check prints names, never values, and does not create, update or back up files. Matches are informational (exit `0`); a missing or unreadable file in a selected pair is an error. Add `--json` for one result per target with a `matching` array.
+
 ## What changes?
 
 | Situation                                                     | Result                                                                                          |

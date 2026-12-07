@@ -61,6 +61,50 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+it("--check-empty reports shared sample values by name without syncing", () => {
+  const sample = `EMPTY=\nDEFAULT=${marker}\nCUSTOM=sample\nABSENT=\n`;
+  const local = `export DEFAULT = '${marker}' # local note\nEMPTY=""\nCUSTOM=changed\nLOCAL_ONLY=\n`;
+  writeFileSync(join(home, ".env.sample"), sample);
+  writeFileSync(join(home, ".env"), local);
+  const check = run(["--check-empty", "--json"]);
+  expect(check.status).toBe(0);
+  expect(JSON.parse(check.stdout)).toEqual({
+    ok: true,
+    status: "checked",
+    matching: ["EMPTY", "DEFAULT"],
+  });
+  expect(run(["--check-empty"]).stdout).toContain("EMPTY, DEFAULT");
+  expect(readFileSync(join(home, ".env"), "utf8")).toBe(local);
+  expect(readFileSync(join(home, ".env.sample"), "utf8")).toBe(sample);
+  expect(readdirSync(home).sort()).toEqual([".env", ".env.sample"]);
+});
+
+it("--check-empty distinguishes no matches from missing or invalid input", () => {
+  const args = ["--check-empty", "--json", example, target];
+  expect(run(args).status).toBe(1);
+  expect(existsSync(target)).toBe(false);
+  writeFileSync(target, `A=${marker}\n`);
+  expect(JSON.parse(run(args).stdout)).toEqual({
+    ok: true,
+    status: "checked",
+    matching: [],
+  });
+  writeFileSync(target, `broken ${marker}\n`);
+  expect(JSON.parse(run(args).stdout)).toMatchObject({
+    ok: false,
+    code: "INVALID_ENV",
+  });
+});
+
+it("--check-empty rejects scan and sync-only flags without writing", () => {
+  for (const flags of [["--scan"], ["--no-backup"], ["--since", "HEAD"], ["--remove-key", "OLD"]]) {
+    const result = run(["--check-empty", "--json", ...flags]);
+    expect(result.status).toBe(2);
+    expect(JSON.parse(result.stdout).code).toBe("USAGE");
+  }
+  expect(readdirSync(home)).toEqual([]);
+});
+
 function expectPrivate(file: string) {
   if (process.platform !== "win32") {
     expect(statSync(file).mode & 0o777).toBe(0o600);

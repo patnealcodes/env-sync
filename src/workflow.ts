@@ -15,7 +15,9 @@ import {
 } from "node:fs";
 import { saveBackup } from "./backup.js";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { merge, type Keys, type Baseline, type Review } from "./dotenv.js";
+import {
+  literal, merge, parse, type Keys, type Baseline, type Review,
+} from "./dotenv.js";
 import { gitGuard } from "./git.js";
 import { privateWrite, protect } from "./private-files.js";
 
@@ -133,6 +135,35 @@ export function snapshot(path: string) {
   } finally {
     closeSync(fd);
   }
+}
+
+/** Inspect an existing pair without entering the sync or backup workflow. */
+export function checkEmpty(exampleFile: string, localFile: string) {
+  function readTokens(path: string, role: "Example" | "Local file") {
+    try {
+      const input = snapshot(path);
+      if (!input.ok) return input;
+      if (input.text === undefined)
+        return fail("IO", `${role} does not exist. Check the path and retry.`);
+      return parse(input.text, role);
+    } catch {
+      return fail(
+        "IO",
+        `Could not read ${role.toLowerCase()}. Check file permissions and retry.`,
+      );
+    }
+  }
+  const sample = readTokens(exampleFile, "Example");
+  if (!sample.ok) return sample;
+  const local = readTokens(localFile, "Local file");
+  if (!local.ok) return local;
+  const matching: string[] = [];
+  for (const [key, token] of sample.tokens) {
+    const current = local.tokens.get(key);
+    if (current && literal(current.raw) === literal(token.raw))
+      matching.push(key);
+  }
+  return { ok: true, status: "checked", matching } as const;
 }
 
 /** Separate consent decisions. Neither approval implies the other. */

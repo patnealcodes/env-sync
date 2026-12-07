@@ -4,17 +4,18 @@ import type { Baseline } from "./dotenv.js";
 import { scanManifest, syncPlan } from "./manifest.js";
 import { loadSettings } from "./settings.js";
 import { createInterface } from "node:readline";
-import { syncWorkflow, type SyncResult, type Prompt } from "./workflow.js";
+import { checkEmpty, syncWorkflow, type SyncResult, type Prompt } from "./workflow.js";
 
 const usage =
-  "Usage: env-sync [--scan] [--json] [--no-backup] [--since <ref>] [--remove-key NAME] [<example-file> <local-file>]";
+  "Usage: env-sync [--scan | --check-empty] [--json] [--no-backup] [--since <ref>] [--remove-key NAME] [<example-file> <local-file>]";
 const helpText =
   usage +
-  "\n--scan recursively adds template paths to the JSON .envsync.json file; it does not sync targets. With no paths, use .envsync.json or discover templates in the current directory only. Settings come from .env in the working directory.\n--json emits one value-free result per target. --no-backup skips backup creation, not removal consent.\n--since compares example defaults with a Git revision. Repeat --remove-key NAME to authorize specific removals for one target.";
+  "\n--scan recursively adds template paths to the JSON .envsync.json file; it does not sync targets. With no paths, use .envsync.json or discover templates in the current directory only. Settings come from .env in the working directory.\n--check-empty lists shared keys whose local values match the example, including blanks. It never syncs.\n--json emits one value-free result per target. --no-backup skips backup creation, not removal consent.\n--since compares example defaults with a Git revision. Repeat --remove-key NAME to authorize specific removals for one target.";
 const args: string[] = [];
 let json = false,
   skipBackup = false,
   scan = false,
+  checking = false,
   help = false,
   invalidOption = false,
   endOptions = false;
@@ -25,6 +26,7 @@ for (let i = 0; i < argv.length; i++) {
   const arg = argv[i];
   if (arg === undefined) continue;
   if (!endOptions && arg === "--") endOptions = true;
+  else if (!endOptions && arg === "--check-empty") checking = true;
   else if (!endOptions && arg === "--scan") scan = true;
   else if (!endOptions && arg === "--json") json = true;
   else if (!endOptions && arg === "--no-backup") skipBackup = true;
@@ -153,19 +155,25 @@ function showLogo() {
   );
 }
 
-function report(result: SyncResult) {
+function report(result: SyncResult | ReturnType<typeof checkEmpty>) {
   showLogo();
   if (json) console.log(JSON.stringify(result));
   else if (!result.ok) {
     const title =
       result.code === "GIT_SAFETY"
         ? "!! GIT SAFETY WARNING — SYNC REFUSED !!"
-        : "!! SYNC FAILED !!";
+        : checking
+          ? "!! CHECK FAILED !!"
+          : "!! SYNC FAILED !!";
     console.error(
       paint(title, "1;97;41", process.stderr) + "\n" + result.message,
     );
     if (result.code === "REMOVAL_CONFIRMATION_REQUIRED")
       console.error("Keys to remove: " + result.removed.join(", "));
+  } else if (result.status === "checked") {
+    console.log(
+      `  Keys matching the example (${result.matching.length}): ${result.matching.join(", ") || "none"}`,
+    );
   } else {
     const statusColor = { created: "1;32", updated: "1;33", unchanged: "2" };
     console.log(
@@ -230,6 +238,7 @@ async function main() {
     if (
       invalidOption ||
       args.length ||
+      checking ||
       skipBackup ||
       since !== undefined ||
       permitted.size
@@ -258,6 +267,12 @@ async function main() {
     return report({ ok: false, code: config.code, message: config.message });
   }
   json ||= config.json;
+  if (checking && (skipBackup || since !== undefined || permitted.size))
+    return report({
+      ok: false,
+      code: "USAGE",
+      message: "Use --check-empty without --no-backup, --since or --remove-key.",
+    });
   skipBackup ||= config.skipBackup;
   if (config.help) return showHelp();
   const [example, local] = args;
@@ -302,7 +317,9 @@ async function main() {
       );
     }
     const status = report(
-      await run(template, target, config.backupDir, baselines.get(template)),
+      checking
+        ? checkEmpty(template, target)
+        : await run(template, target, config.backupDir, baselines.get(template)),
     );
     if (status !== 0) return status;
   }

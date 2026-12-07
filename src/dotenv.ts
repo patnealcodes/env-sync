@@ -93,7 +93,8 @@ export type Review = {
 /** Historical tokens, read once per invocation. */
 export type Baseline = ReadonlyMap<string, Token>;
 
-function literal(raw: string) {
+/** Strip wrapping quotes from a parsed value without evaluating its contents. */
+export function literal(raw: string) {
   return /^['"`]/.test(raw) ? raw.slice(1, -1) : raw;
 }
 
